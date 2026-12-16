@@ -353,4 +353,73 @@ var _ = Describe("Compliance hub", Label("pass-fail"), func() {
 			fmt.Printf("PASS hub default StorageClass %s\n", defaults[0])
 		}
 	})
+
+	It("H-10 Loki alerting rules are rendered by the ruler", func() {
+		ctx := context.Background()
+		// An AlertingRule the ruler never renders is a silent no-op. The
+		// operator turns each one into a key of the LokiStack's rules
+		// ConfigMap (logging-loki-rules-*); an alert missing from those
+		// never fires. The hub's audit rules are the only detection of reads
+		// of the hosted clusters' admin credentials, which cannot be revoked
+		// (MOC-issues #947), so they are required by name. Same check as
+		// verify.sh T-37. LOKI_ALERTS_REQUIRED overrides the list.
+		required := strings.Fields("EtcdBackupJobFailed HostedClusterSecretsRead BreakGlassCertificateRequested BreakGlassCertificatesRevoked")
+		if v := os.Getenv("LOKI_ALERTS_REQUIRED"); v != "" {
+			required = strings.Fields(v)
+		}
+		gvr := schema.GroupVersionResource{Group: "loki.grafana.com", Version: "v1", Resource: "alertingrules"}
+		rules, err := hubDynamicClient.Resource(gvr).List(ctx, metav1.ListOptions{})
+		if isMissingHub(err) {
+			fmt.Println("SKIP no Loki operator on the hub: no AlertingRule API")
+			return
+		}
+		Expect(err).NotTo(HaveOccurred(), "list AlertingRules")
+		if len(rules.Items) == 0 {
+			fmt.Println("INFO no AlertingRules on the hub")
+			return
+		}
+		cms, err := hubClientset.CoreV1().ConfigMaps("openshift-logging").List(ctx, metav1.ListOptions{})
+		Expect(err).NotTo(HaveOccurred(), "list ConfigMaps in openshift-logging")
+		var rendered strings.Builder
+		for _, cm := range cms.Items {
+			if !strings.Contains(cm.Name, "-rules-") {
+				continue
+			}
+			for _, v := range cm.Data {
+				rendered.WriteString(v)
+				rendered.WriteString("\n")
+			}
+		}
+		declared := map[string]bool{}
+		for _, item := range rules.Items {
+			groups, _, _ := unstructured.NestedSlice(item.Object, "spec", "groups")
+			for _, g := range groups {
+				group, _ := g.(map[string]interface{})
+				rs, _ := group["rules"].([]interface{})
+				for _, r := range rs {
+					rule, _ := r.(map[string]interface{})
+					if name, _ := rule["alert"].(string); name != "" {
+						declared[name] = true
+					}
+				}
+			}
+		}
+		var names, failures []string
+		for name := range declared {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if !strings.Contains(rendered.String(), "alert: "+name) {
+				failures = append(failures, fmt.Sprintf("AlertingRule alert %s is declared but not in the ruler's rules ConfigMap: it never fires", name))
+			}
+		}
+		for _, name := range required {
+			if !declared[name] {
+				failures = append(failures, fmt.Sprintf("required alert %s has no AlertingRule", name))
+			}
+		}
+		Expect(failures).To(BeEmpty(), strings.Join(failures, "\n"))
+		fmt.Printf("PASS all %d Loki alert(s) rendered by the ruler\n", len(declared))
+	})
 })
