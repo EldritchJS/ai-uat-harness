@@ -490,7 +490,7 @@ rules:
     resources: ["clusterlogforwarders"]
     verbs: ["get", "list"]
   - apiGroups: ["loki.grafana.com"]
-    resources: ["lokistacks"]
+    resources: ["lokistacks", "alertingrules"]
     verbs: ["get", "list"]
   - apiGroups: ["fileintegrity.openshift.io"]
     resources: ["fileintegrities"]
@@ -571,6 +571,31 @@ kind: RoleBinding
 metadata:
   name: uat-admin-read-binding
   namespace: openshift-apiserver
+subjects:
+  - kind: ServiceAccount
+    name: uat-admin-sa
+    namespace: uat-admin
+roleRef:
+  kind: Role
+  name: uat-admin-read
+  apiGroup: rbac.authorization.k8s.io
+---
+# H-10 reads the ConfigMaps the Loki operator renders its alert rules into.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: uat-admin-read
+  namespace: openshift-logging
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: uat-admin-read-binding
+  namespace: openshift-logging
 subjects:
   - kind: ServiceAccount
     name: uat-admin-sa

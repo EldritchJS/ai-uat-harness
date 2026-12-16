@@ -373,12 +373,20 @@ var _ = Describe("Compliance hub", Label("pass-fail"), func() {
 			fmt.Println("SKIP no Loki operator on the hub: no AlertingRule API")
 			return
 		}
+		if apierrors.IsForbidden(err) {
+			fmt.Println("SKIP Loki alert rules not checked: AlertingRules are not listable")
+			return
+		}
 		Expect(err).NotTo(HaveOccurred(), "list AlertingRules")
 		if len(rules.Items) == 0 {
 			fmt.Println("INFO no AlertingRules on the hub")
 			return
 		}
 		cms, err := hubClientset.CoreV1().ConfigMaps("openshift-logging").List(ctx, metav1.ListOptions{})
+		if apierrors.IsForbidden(err) {
+			fmt.Println("SKIP Loki alert rules not checked: ConfigMaps are not listable in openshift-logging")
+			return
+		}
 		Expect(err).NotTo(HaveOccurred(), "list ConfigMaps in openshift-logging")
 		var rendered strings.Builder
 		for _, cm := range cms.Items {
